@@ -3,7 +3,8 @@
 !prototype
 !deploy/server/entrypoint.sh
 prototype/.venv
-prototype/out
-prototype/tests
+# tests and out/ are in the image: the /demo/ evals panel runs the suite and shows the published results
+prototype/out/*.db
+prototype/out/*.db-*
 **/__pycache__
 **/*.pyc

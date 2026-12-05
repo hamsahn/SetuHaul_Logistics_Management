@@ -29,6 +29,8 @@ ip = os.environ.get("IP", "")
 if ip:
     env["DOMAIN"] = ip.replace(".", "-") + ".sslip.io"
 env.update(read(settings))
+for k in ("DEMO_USER", "DEMO_PASS_HASH"):   # Caddy's /demo/ password: update.sh writes caddy.env; the app never needs it
+    env.pop(k, None)
 secrets = {p["Name"].rsplit("/", 1)[1]: p["Value"] for p in json.load(open(params))["Parameters"]}
 env.update(secrets)
 if env.get("DOMAIN"):
