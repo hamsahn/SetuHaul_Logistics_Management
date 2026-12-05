@@ -1,4 +1,5 @@
-# SetuHaul demo stack for ONE t4g.micro (1 GiB RAM + 2 GiB swap). Memory caps add up to ~740 MiB.
+# SetuHaul demo stack for ONE t4g.micro (1 GiB RAM + 2 GiB swap). Memory caps add up to ~740 MiB (~1.1 GiB with the
+# "demo" profile's sim container; caps are limits, and the box has 2 GiB swap).
 # Started by update.sh with:  docker compose --env-file $SETUHAUL_HOME/compose.env -f deploy/server/docker-compose.yml up -d
 # compose.env holds only non-secrets (APP_TAG, DOMAIN, SETUHAUL_HOME); secrets are in $SETUHAUL_HOME/.env (chmod 600), app only.
 name: setuhaul
@@ -11,10 +12,14 @@ services:
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN}
       UPSTREAM: app:8000
+    env_file:                            # DEMO_USER / DEMO_PASS_HASH for /demo/ (written by update.sh; absent = locked)
+      - path: ${SETUHAUL_HOME:-/opt/setuhaul}/caddy.env
+        required: false
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ${SETUHAUL_HOME:-/opt/setuhaul}/caddy/data:/data     # certificates survive restarts (avoids re-issuing)
       - ${SETUHAUL_HOME:-/opt/setuhaul}/caddy/config:/config
+      - ${SETUHAUL_HOME:-/opt/setuhaul}/portal:/srv/portal:ro  # static portal files only (update.sh copies them)
     depends_on: [app]
     mem_limit: 128m
     security_opt: ["no-new-privileges:true"]
@@ -34,6 +39,35 @@ services:
     # The app needs no Linux capabilities and writes only to /data (and /tmp).
     read_only: true
     tmpfs: ["/tmp:size=64m"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+
+  # Live demo (https://<DOMAIN>/demo/): the WhatsApp simulator page with trace and evals panels. Same image as the
+  # app; started only with COMPOSE_PROFILES=demo, which update.sh sets when CHANNEL=sim. Messages go through the
+  # real signed webhook, engine, LLM reader, guardrails and outbox; only WhatsApp delivery is simulated.
+  sim:
+    image: setuhaul-app:${APP_TAG:-local}
+    profiles: ["demo"]
+    restart: unless-stopped
+    env_file: ${SETUHAUL_HOME:-/opt/setuhaul}/.env       # TWILIO_AUTH_TOKEN + TWILIO_WEBHOOK_BASE_URL: signs like Twilio
+    environment:
+      APP_URL: http://app:8000
+      SIM_HOST: 0.0.0.0
+      SIM_PORT: "8100"
+      SETUHAUL_DB: /data/demo_world.db                     # read-only: lists the drivers
+    entrypoint: ["python", "-X", "utf8", "-I", "scripts/sim_server.py"]
+    volumes:
+      - ${SETUHAUL_HOME:-/opt/setuhaul}/data:/data
+    depends_on: [app]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8100/api/evals', timeout=4).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    mem_limit: 384m                     # evals run here, one Python process at a time
+    read_only: true
+    tmpfs: ["/tmp:size=256m"]
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
 

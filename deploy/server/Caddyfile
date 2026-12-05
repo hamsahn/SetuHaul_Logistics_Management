@@ -1,5 +1,6 @@
-# Public surface: ONLY Twilio's two webhooks and /healthz. Everything else (coordinator console, /dev/*,
-# /auth/dev-login, /readyz) answers 404 from outside and is used from the box itself via 127.0.0.1:8000.
+# Public surface: Twilio's two webhooks, /healthz, /media/*, the static portal (GET/HEAD only, files copied by
+# update.sh) and the password-protected live demo at /demo/. Everything else (coordinator console, /dev/*,
+# /auth/dev-login, /readyz, /docs) answers 404 from outside and is used from the box itself via 127.0.0.1:8000.
 # Caddy sets X-Forwarded-Proto/Host/For and keeps the original Host, so the app sees the public https URL
 # that Twilio signed (and TWILIO_WEBHOOK_BASE_URL is set to the same URL by load-env.sh).
 {
@@ -32,6 +33,25 @@
 	@public path /webhook/twilio /webhook/twilio/status /healthz /media/*
 	handle @public {
 		reverse_proxy {$UPSTREAM:app:8000}
+	}
+	# /demo/ : live demo (prototype/scripts/sim_server.py, compose profile "demo", on when CHANNEL=sim).
+	# Real engine, LLM reader and guardrails; WhatsApp is simulated. It can sign in as a coordinator and change
+	# bookings, so it sits behind a password: DEMO_USER / DEMO_PASS_HASH from /opt/setuhaul/caddy.env (update.sh).
+	# The default hash below is of a random password nobody knows, so /demo/ stays locked until you set one.
+	@demo path /demo /demo/*
+	handle @demo {
+		basic_auth {
+			{$DEMO_USER:judge} {$DEMO_PASS_HASH:$2b$14$O2jrIFJA83b95qLXKKkEgODy02UEpjKzZBV0bAOPHHEvS2rWgfqFG}
+		}
+		redir /demo /demo/ 308
+		uri strip_prefix /demo
+		reverse_proxy {$SIM_UPSTREAM:sim:8100}
+	}
+	# / : the static portal (index.html, driver.html, ...), read-only, GET/HEAD only; a missing file is a 404
+	@portal method GET HEAD
+	handle @portal {
+		root * /srv/portal
+		file_server
 	}
 	handle {
 		respond "Not found" 404
